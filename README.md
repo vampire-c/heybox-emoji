@@ -36,7 +36,7 @@
 
 - 一整张 `cube_emoji_v37.png` 是全套表情，按 **6 列 × 19 行** 网格排列；
 - 每个 `.hb-emoji-cube_<编号>` 只负责“把图挪到正确格子”；
-- `background-position` 的两个系数 `(列, 行)` 就是格子坐标，乘以 `--cube-length` 得到偏移量。
+- `background-position` 的两个系数是 CSS 偏移坐标（与物理图像倒序，见第 5 节），乘以 `--cube-length` 得到偏移量。
 
 所以提取的关键不是猜顺序，而是**读 CSS**：编号 → 坐标的对应关系，只有 CSS 说了算。
 
@@ -51,10 +51,10 @@ heybox-emoji.js            主脚本（抓取 + 解析 + 切图 + 索引 + 增�
 cube_emoji_v37.png         源图（唯一一份，换版本时旧图自动删除）
 emoji_cube/
   cube_r01_c01.png ...     按“第几行第几列”命名（当前 112 个）
-  names/                   按表情名称命名（如 流口水.png，当前 86 个）
+  names/                   按表情名称命名（如 流口水.png，当前 112 个）
   manifest.json            版本、雪碧图地址、网格、官方编号→坐标对照表
   _v36/                    上一版归档（版本号变化时自动生成，可随时删除）
-emoji_cube_index.html      表情预览页，浏览器直接打开
+emoji_cube_index.html      表情预览页，浏览器直接打开（默认模式生成；--names-only 不生成）
 _cache/                    下载缓存（首页 HTML、各 CSS、主 JS），自动生成，可随时删除
 ```
 
@@ -62,7 +62,9 @@ _cache/                    下载缓存（首页 HTML、各 CSS、主 JS），�
 
 文件一律按**雪碧图物理行列**命名（`cube_r行_c列.png`，行列都从 1 开始、两位补零），与编号规则一致（行 = `⌊N/10⌋`、列 = `N%10`，如 194 → `cube_r19_c04.png`）。编号信息只保存在 `manifest.json` 的 `map` 里作对照。索引页优先显示表情中文名，无名称时 fallback 到行列号。
 
-如果确实需要“编号命名”的旧风格，可以用 `--id` 打开（如 `emoji_194.png`）。每次运行会先清掉所有旧产物（网格和编号命名的 png），再重新生成当前模式，避免残留。
+每次运行会先清掉旧的网格命名 png，再重新生成当前模式，避免残留。
+
+加 `--names-only` 则仅生成中文命名的表情：只写 `names/`（和 `manifest.json`），不写坐标命名、不生成也不改动索引页；适合只要名称素材的场景。
 
 ---
 
@@ -88,7 +90,7 @@ css rules: 114, grid: 6x19, unit: 20
 emoji names: 112
 image: cube_emoji_v37.png 360x1140, version: v37 (local)
 exported 112 cells -> emoji_cube/ (grid naming)
-exported 86 named icons -> emoji_cube/names/
+exported 112 named icons -> emoji_cube/names/
 diff vs v37: +0 [] -0 []
 index: emoji_cube_index.html
 ```
@@ -100,7 +102,7 @@ index: emoji_cube_index.html
 | 参数 | 说明 |
 |---|---|
 | 无参数 | 走完整流程：抓首页 → 找 CSS → 发现最新雪碧图 → 按行列命名切出全部有内容的格子 |
-| `--id` | 改用官方编号命名（`emoji_194.png`），一般不需要 |
+| `--names-only` | 仅生成中文命名表情（`names/`），不写坐标命名、不生成/不改动索引页 |
 | `--fresh` | 忽略缓存和本地源图，强制重新下载首页、CSS 和图片 |
 | `--css <URL>` | 首页里找不到表情样式时，手动指定 CSS 地址 |
 | `--sprite <URL>` | 只换雪碧图，编号坐标沿用上次 `manifest.json` |
@@ -111,12 +113,12 @@ index: emoji_cube_index.html
 
 脚本会自动从主 JS 里提取表情名称映射（编号 → 中文名），额外导出到 `emoji_cube/names/` 目录，文件名就是表情名称（如 `流口水.png`、`害羞.png`）。
 
-- 自动提取：从官网主 JS 里解析 `{name:"流口水",id:"194",unicode:"e02f"}` 这类数据
+- 自动提取：从官网主 JS 里解析 `{ name: "流口水", id: "194", unicode: "e02f" }` 这类数据（只取 `type:"cube"` 定位的数组，冒号后有无空格都容错）
 - 文件名处理：Windows 非法字符（`\ / : * ? " < > |`）替换为 `_`
 - 重名处理：加后缀 `_2`、`_3` 等
 - 每次运行前清空 `names/` 目录，避免旧名称残留
 
-当前 88 个有效编号中，86 个有名称（2 个透明格 r19c5/r19c6 没出图）。
+当前 112 个有效编号全部有中文名；仅 `195, 196` 指向透明格（r19c05/r19c06）被跳过。
 
 ### 用 Git 管理
 
@@ -150,7 +152,7 @@ index: emoji_cube_index.html
 
 注意：CSS `background-position` 的 x/y 坐标都与物理图像倒序（相当于距右边/底边距离），脚本已自动换算成物理坐标：`cx = cols - x/unit`、`cy = rows - y/unit`。
 
-114 条 CSS 规则里只有 `195, 196` 指向透明格（无名称），属占位号，脚本会自动跳过并列出；其余 112 个编号与 112 个有内容的格子、112 个中文名一一对应。
+114 条 CSS 规则里只有 `195, 196` 指向透明格（无名称），属占位号，脚本会自动跳过；其余 112 个编号与 112 个有内容的格子、112 个中文名一一对应。
 
 ---
 
