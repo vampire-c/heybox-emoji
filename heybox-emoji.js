@@ -3,9 +3,10 @@
  * 小黑盒（heybox）方块表情雪碧图提取工具 —— 无第三方依赖，仅需 Node。
  *
  * 用法：
- *   node heybox-emoji.js                 # 自动抓取官网最新 CSS + 雪碧图，完整更新
+ *   node heybox-emoji.js                 # 自动抓取官网最新 CSS + 雪碧图，仅导出坐标命名表情
  *   node heybox-emoji.js --fresh         # 忽略本地缓存，强制重新下载 CSS/图片
- *   node heybox-emoji.js --names-only    # 仅导出中文命名表情（names/），不写网格和索引页
+ *   node heybox-emoji.js --name          # 仅导出中文命名表情（names/）
+ *   node heybox-emoji.js --all           # 坐标命名 + 中文命名 + 索引页
  *   node heybox-emoji.js --sprite <url>  # 只换一张雪碧图（离线补图时用）
  *   node heybox-emoji.js --out <dir>     # 指定输出目录（默认 emoji_cube）
  *
@@ -265,15 +266,19 @@ function cut(img, cellW, cellH, cx, cy) {
 }
 
 // ---------------- 清理 ----------------
-/** 递归删除文件或目录（兼容 Node 12，不用 fs.rmSync） */
+/** 递归删除文件或目录（兼容 Node 12，不用 fs.rmSync）；symlink 直接 unlink 不跟随，防环 */
 function rmrf(p) {
   if (!fs.existsSync(p)) return false;
-  if (fs.statSync(p).isDirectory()) {
+  const st = fs.lstatSync(p);
+  if (st.isDirectory()) {
     for (const f of fs.readdirSync(p)) rmrf(path.join(p, f));
     fs.rmdirSync(p);
   } else fs.unlinkSync(p);
   return true;
 }
+
+/** HTML 转义（索引页插值用） */
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // ---------------- 主流程 ----------------
 (async () => {
@@ -281,7 +286,11 @@ function rmrf(p) {
   const flag = n => argv.includes('--' + n);
   const val = n => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : null; };
   const fresh = flag('fresh');
-  const namesOnly = flag('names-only');
+  const nameMode = flag('name');
+  const allMode = flag('all');
+  const wantNames = nameMode || allMode;
+  const wantGrid = !nameMode;
+  const wantIndex = allMode;
   const outDir = val('out') || 'emoji_cube';
 
   if (flag('help')) {
@@ -291,8 +300,9 @@ USAGE
   node heybox-emoji.js [options]
 
 OPTIONS
-  (none)          fetch page css -> newest sprite, export by row/col (cube_r01_c01.png), 112 cells
-  --names-only    export Chinese names only (names/); no grid files, no index page
+  (none)          fetch page css -> newest sprite, export grid only (cube_r01_c01.png), 112 cells
+  --name          export Chinese names only (names/); no grid, no index page
+  --all           export grid + names + index page
   --clean         remove _cache/, output dir and index page (keep source sprite); no fetch
   --fresh         ignore _cache/ and download everything again
   --css <url>     also parse this css file (use when the page link is missing)
@@ -302,13 +312,20 @@ OPTIONS
 
 EXAMPLES
   node heybox-emoji.js
-  node heybox-emoji.js --fresh
-  node heybox-emoji.js --names-only`);
+  node heybox-emoji.js --name
+  node heybox-emoji.js --all
+  node heybox-emoji.js --clean`);
     return;
   }
 
   // --clean：纯清理，不抓取；删缓存、表情产物、索引页，源图保留
   if (flag('clean')) {
+    // 防护：--out 指向工作目录本身或其祖先时拒绝执行，避免误删整个工作区
+    const rel = path.relative(path.resolve(outDir), process.cwd());
+    if (rel === '' || !rel.startsWith('..')) {
+      console.error(`ERROR: --out "${outDir}" is the working directory or its parent, refuse to clean`);
+      process.exit(1);
+    }
     const targets = [CACHE, outDir, outDir + '_index.html'];
     const done = targets.filter(rmrf);
     console.log(done.length ? `clean: removed ${done.join(', ')}` : 'clean: nothing to remove');
@@ -345,9 +362,9 @@ EXAMPLES
     console.log(`sprite(manual): ${spriteUrl}, reused ${mapping.size} rules from last manifest`);
   }
 
-  // 收集表情名称映射（编号 → 中文名）
-  const emojiNames = await collectEmojiNames({ fresh });
-  if (emojiNames.size) console.log(`emoji names: ${emojiNames.size}`);
+  // 收集表情名称映射（编号 → 中文名）；仅 --name/--all 需要，默认模式不抓主 JS
+  const emojiNames = wantNames ? await collectEmojiNames({ fresh }) : new Map();
+  if (wantNames) console.log(emojiNames.size ? `emoji names: ${emojiNames.size}` : 'emoji names: 0 (main js format changed? names/ skipped)');
 
   const version = detectVersion(spriteUrl);
   const imgFile = path.basename(stripQuery(spriteUrl));
@@ -408,14 +425,14 @@ EXAMPLES
 
   // 建立雪碧图坐标 → 表情名称映射，供索引页用
   const coordToName = new Map();
-  for (const e of exported) {
+  if (wantIndex) for (const e of exported) {
     const n = emojiNames.get(e.id);
     if (n) coordToName.set(`${e.cx},${e.cy}`, n);
   }
 
-  // 默认：全量按雪碧图物理行列命名（cy=0 → r01，cy=18 → r19，不做反转）；--names-only 不写网格
+  // 按雪碧图物理行列命名（cy=0 → r01，cy=18 → r19，不做反转）；--name 不写网格
   const gridList = [];
-  if (!namesOnly) {
+  if (wantGrid) {
     for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
       const cell = cut(img, cellW, cellH, cx, cy);
       if (!cell) continue;
@@ -424,13 +441,13 @@ EXAMPLES
       gridList.push({ name, cx, cy, emojiName: coordToName.get(`${cx},${cy}`) || null });
     }
   }
-  console.log(namesOnly
-    ? `names-only: grid naming skipped`
-    : `exported ${gridList.length} cells -> ${outDir}/ (grid naming)`);
+  console.log(wantGrid
+    ? `exported ${gridList.length} cells -> ${outDir}/ (grid naming)`
+    : `grid naming skipped (--name)`);
 
-  // 按名称导出到 <outDir>/names/
+  // 按名称导出到 <outDir>/names/（仅 --name/--all）
   let nameList = [];
-  if (emojiNames.size) {
+  if (wantNames && emojiNames.size) {
     const namesDir = path.join(outDir, 'names');
     fs.mkdirSync(namesDir, { recursive: true });
     // 清空旧文件
@@ -472,23 +489,23 @@ EXAMPLES
     updatedAt: new Date().toISOString()
   }, null, 1));
 
-  // 索引页：优先显示表情名称，无名称时 fallback 到行列号/编号；--names-only 不生成/不改动索引页
-  if (!namesOnly) {
-  const html = `<!doctype html><meta charset="utf-8"><title>${version} 方块表情</title>
+  // 索引页：仅 --all 生成；优先显示表情名称，无名称时 fallback 到行列号
+  if (wantIndex) {
+    const html = `<!doctype html><meta charset="utf-8"><title>${esc(version)} 方块表情</title>
 <style>body{font:13px/1.4 system-ui;margin:16px}
 .g{display:flex;flex-wrap:wrap;gap:6px}
 .i{width:86px;text-align:center;border:1px solid #eee;border-radius:6px;padding:4px}
 .i img{width:40px;height:40px;image-rendering:pixelated}
 .i b{display:block;font-size:12px;color:#333;word-break:break-all}
 .i s{display:block;font-size:11px;color:#999;text-decoration:none}</style>
-<h3>${version}（${cols}列×${rows}行，${gridList.length} 个，每格 ${cellW}×${cellH}）<br><small>${spriteUrl}</small></h3><div class="g">` +
-    gridList.map(o => {
-      const label = o.emojiName || `r${o.cy + 1}c${o.cx + 1}`;
-      return `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${label}</b><s>${o.emojiName ? `r${o.cy + 1}c${o.cx + 1}` : o.name.replace('.png', '')}</s></div>`;
-    }).join('') +
-    `</div>`;
-  const indexPath = outDir + '_index.html';
-  fs.writeFileSync(indexPath, html);
-  console.log('index:', indexPath);
+<h3>${esc(version)}（${rows}行x${cols}列，${gridList.length} 个，每格 ${cellW}×${cellH}）<br><small>${esc(spriteUrl)}</small></h3><div class="g">` +
+      gridList.map(o => {
+        const label = o.emojiName || `r${o.cy + 1}c${o.cx + 1}`;
+        return `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${esc(label)}</b><s>${o.emojiName ? `r${o.cy + 1}c${o.cx + 1}` : o.name.replace('.png', '')}</s></div>`;
+      }).join('') +
+      `</div>`;
+    const indexPath = outDir + '_index.html';
+    fs.writeFileSync(indexPath, html);
+    console.log('index:', indexPath);
   }
 })().catch(e => { console.error('ERROR:', e.message); process.exit(1); });

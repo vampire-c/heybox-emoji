@@ -54,19 +54,19 @@ emoji_cube/
   names/                   按表情名称命名（如 流口水.png，当前 112 个）
   manifest.json            版本、雪碧图地址、网格、官方编号→坐标对照表
   _v36/                    上一版归档（版本号变化时自动生成，可随时删除）
-emoji_cube_index.html      表情预览页，浏览器直接打开（默认模式生成；--names-only 不生成）
+emoji_cube_index.html      表情预览页，浏览器直接打开（仅 --all 生成）
 _cache/                    下载缓存（首页 HTML、各 CSS、主 JS），自动生成，可随时删除
 ```
 
 源图只在根目录存一份（`cube_emoji_v37.png`），存在就直接复用、不联网；加 `--fresh` 或换版本时才会重新下载，旧版本源图自动删除。切好的旧图不受影响，仍在 `emoji_cube/_v<旧版本>/` 里。
 
-文件一律按**雪碧图物理行列**命名（`cube_r行_c列.png`，行列都从 1 开始、两位补零），与编号规则一致（行 = `⌊N/10⌋`、列 = `N%10`，如 194 → `cube_r19_c04.png`）。编号信息只保存在 `manifest.json` 的 `map` 里作对照。索引页优先显示表情中文名，无名称时 fallback 到行列号。
+文件一律按**雪碧图物理行列**命名（`cube_r行_c列.png`，行列都从 1 开始、两位补零），与编号规则一致（行 = `⌊N/10⌋`、列 = `N%10`，如 194 → `cube_r19_c04.png`）。编号信息只保存在 `manifest.json` 的 `map` 里作对照。索引页仅 `--all` 生成，优先显示表情中文名，无名称时 fallback 到行列号。
 
 每次运行会先清掉旧的网格命名 png，再重新生成当前模式，避免残留。
 
-加 `--names-only` 则仅生成中文命名的表情：只写 `names/`（和 `manifest.json`），不写坐标命名、不生成也不改动索引页；适合只要名称素材的场景。
+三种导出模式：无参数仅生成坐标命名表情；`--name` 仅生成中文命名表情（`names/`）；`--all` 生成坐标 + 中文命名 + 索引页。所有模式都写 `manifest.json`。
 
-加 `--clean` 则一键清理：删除 `_cache/`、输出目录（含 `names/`、`manifest.json`、归档）和索引页，不抓取不切图；源图保留，下次运行照常复用。尊重 `--out` 指定的输出目录。
+加 `--clean` 则一键清理：删除 `_cache/`、输出目录（含 `names/`、`manifest.json`、归档）和索引页，不抓取不切图；源图保留，下次运行照常复用。尊重 `--out` 指定的输出目录；若 `--out` 指向工作目录本身或其父级则拒绝执行，防误删。
 
 ---
 
@@ -89,22 +89,19 @@ node heybox-emoji.js
 found 1 css files in page
 sprite: https://imgheybox.max-c.com/heybox_web/emoji/cube/cube_emoji_v37.png
 css rules: 114, grid: 6x19, unit: 20
-emoji names: 112
 image: cube_emoji_v37.png 360x1140, version: v37 (local)
 exported 112 cells -> emoji_cube/ (grid naming)
-exported 112 named icons -> emoji_cube/names/
-diff vs v37: +0 [] -0 []
-index: emoji_cube_index.html
 ```
 
-然后双击 `emoji_cube_index.html` 检查效果。
+第二次运行起会多一行 `diff vs v37: +0 [] -0 []` 增量对比。用 `--all` 运行后双击 `emoji_cube_index.html` 检查效果。
 
 ### 参数
 
 | 参数 | 说明 |
 |---|---|
-| 无参数 | 走完整流程：抓首页 → 找 CSS → 发现最新雪碧图 → 按行列命名切出全部有内容的格子 |
-| `--names-only` | 仅生成中文命名表情（`names/`），不写坐标命名、不生成/不改动索引页 |
+| 无参数 | 走完整流程：抓首页 → 找 CSS → 发现最新雪碧图 → 按行列命名切出全部有内容的格子（不写中文名、不生成索引页） |
+| `--name` | 仅生成中文命名表情（`names/`），不写坐标命名、不生成索引页 |
+| `--all` | 生成坐标命名 + 中文命名表情 + 索引页 |
 | `--clean` | 纯清理不抓取：删除 `_cache/`、输出目录（表情产物）、索引页；源图保留 |
 | `--fresh` | 忽略缓存和本地源图，强制重新下载首页、CSS 和图片 |
 | `--css <URL>` | 首页里找不到表情样式时，手动指定 CSS 地址 |
@@ -114,7 +111,7 @@ index: emoji_cube_index.html
 
 ### 表情名称
 
-脚本会自动从主 JS 里提取表情名称映射（编号 → 中文名），额外导出到 `emoji_cube/names/` 目录，文件名就是表情名称（如 `流口水.png`、`害羞.png`）。
+`--name`/`--all` 下脚本会自动从主 JS 里提取表情名称映射（编号 → 中文名），导出到 `emoji_cube/names/` 目录，文件名就是表情名称（如 `流口水.png`、`害羞.png`）；默认模式不抓主 JS。
 
 - 自动提取：从官网主 JS 里解析 `{ name: "流口水", id: "194", unicode: "e02f" }` 这类数据（只取 `type:"cube"` 定位的数组，冒号后有无空格都容错）
 - 文件名处理：Windows 非法字符（`\ / : * ? " < > |`）替换为 `_`
