@@ -235,12 +235,12 @@ async function collectEmojiNames({ fresh }) {
   if (!m) return new Map();
   const jsUrl = m[1].startsWith('//') ? 'https:' + m[1] : m[1];
   const js = await getText(jsUrl, { fresh, cacheName: 'main.js' });
-  // 只提取 type:"cube" 对应的数组，避免 heygirl 等同编号套系覆盖
-  const typeM = js.match(/type:"cube",list:(\w+)/);
+  // 只提取 type:"cube" 对应的数组，避免 heygirl 等同编号套系覆盖（冒号后空格容错，官网 JS 会改格式）
+  const typeM = js.match(/type:\s*"cube",\s*list:\s*(\w+)/);
   if (!typeM) return new Map();
-  const arrM = js.match(new RegExp(typeM[1] + '=\\[([\\s\\S]*?)\\];'));
+  const arrM = js.match(new RegExp(typeM[1] + '\\s*=\\s*\\[([\\s\\S]*?)\\];'));
   if (!arrM) return new Map();
-  const items = arrM[1].matchAll(/\{name:"([^"]+)",id:"(\d+)",unicode:"[^"]+"\}/g);
+  const items = arrM[1].matchAll(/\{\s*name:\s*"([^"]+)",\s*id:\s*"(\d+)",\s*unicode:\s*"[^"]+"\s*\}/g);
   const map = new Map();
   for (const item of items) {
     map.set(+item[2], item[1]);
@@ -310,6 +310,13 @@ EXAMPLES
     mapping = r.map;
     cols = r.cols; rows = r.rows;
     gridUnitCss = r.unit;
+    // CSS background-position 的 x/y 与物理图像倒序（相当于距右边/底边距离），转成物理坐标
+    // 转换后编号规则成立：行 = ⌊N/10⌋、列 = N%10（194 → r19_c04，62 → r06_c02）
+    const u = r.unit || 20;
+    for (const pos of mapping.values()) {
+      pos.x = (cols - Math.round(pos.x / u)) * u;
+      pos.y = (rows - Math.round(pos.y / u)) * u;
+    }
     console.log(`sprite: ${spriteUrl}`);
     console.log(`css rules: ${mapping.size}, grid: ${cols}x${rows}, unit: ${gridUnitCss}`);
   } else if (prevManifest && prevManifest.map) {
@@ -362,11 +369,11 @@ EXAMPLES
     if (moved) console.log(`archived ${moved} files -> ${archiveDir}/ (${prevManifest.version})`);
   }
 
-  // 清掉另一种命名模式的旧文件，避免两套命名混在同一目录
+  // 清掉旧产物：删除所有网格和编号命名的 png，随后重新生成当前模式
   for (const f of fs.readdirSync(outDir)) {
-    const isGridName = /^cube_r\d+_c\d+\.png$/.test(f);
-    const isIdName = /^emoji_\d+\.png$/.test(f);
-    if ((idMode && isGridName) || (!idMode && isIdName)) fs.unlinkSync(path.join(outDir, f));
+    if (/^cube_r\d+_c\d+\.png$/.test(f) || /^emoji_\d+\.png$/.test(f)) {
+      fs.unlinkSync(path.join(outDir, f));
+    }
   }
   const exported = [], bad = [];
   const ids = [...mapping.keys()].sort((a, b) => a - b);
@@ -381,16 +388,22 @@ EXAMPLES
     exported.push({ id, name, cx, cy });
   }
 
-  // 默认：全量按“行 r / 列 c”命名导出，行号按官网面板顺序（雪碧图倒序存储，需反转）
+  // 建立雪碧图坐标 → 表情名称映射，供索引页用
+  const coordToName = new Map();
+  for (const e of exported) {
+    const n = emojiNames.get(e.id);
+    if (n) coordToName.set(`${e.cx},${e.cy}`, n);
+  }
+
+  // 默认：全量按雪碧图物理行列命名（cy=0 → r01，cy=18 → r19，不做反转）
   const gridList = [];
   if (!idMode) {
     for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
       const cell = cut(img, cellW, cellH, cx, cy);
       if (!cell) continue;
-      const panelRow = rows + 1 - cy; // 面板行号（1-based）：雪碧图 cy=1 → 面板第19行，cy=18 → 面板第2行
-      const name = `cube_r${String(panelRow).padStart(2, '0')}_c${String(cx + 1).padStart(2, '0')}.png`;
+      const name = `cube_r${String(cy + 1).padStart(2, '0')}_c${String(cx + 1).padStart(2, '0')}.png`;
       fs.writeFileSync(path.join(outDir, name), encodePNG(cellW, cellH, cell));
-      gridList.push({ name, cx, cy: panelRow - 1 }); // 存面板坐标（0-based）供索引页用
+      gridList.push({ name, cx, cy, emojiName: coordToName.get(`${cx},${cy}`) || null });
     }
   }
   console.log(idMode
@@ -441,18 +454,24 @@ EXAMPLES
     updatedAt: new Date().toISOString()
   }, null, 1));
 
-  // 索引页
+  // 索引页：优先显示表情名称，无名称时 fallback 到行列号/编号
   const html = `<!doctype html><meta charset="utf-8"><title>${version} 方块表情</title>
 <style>body{font:13px/1.4 system-ui;margin:16px}
 .g{display:flex;flex-wrap:wrap;gap:6px}
-.i{width:76px;text-align:center;border:1px solid #eee;border-radius:6px;padding:4px}
+.i{width:86px;text-align:center;border:1px solid #eee;border-radius:6px;padding:4px}
 .i img{width:40px;height:40px;image-rendering:pixelated}
-.i b{display:block;font-size:12px;color:#333}
+.i b{display:block;font-size:12px;color:#333;word-break:break-all}
 .i s{display:block;font-size:11px;color:#999;text-decoration:none}</style>
 <h3>${version}（${cols}列×${rows}行，${idMode ? exported.length : gridList.length} 个，每格 ${cellW}×${cellH}）<br><small>${spriteUrl}</small></h3><div class="g">` +
     (idMode
-      ? exported.map(o => `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${o.id}</b><s>r${rows + 1 - o.cy}c${o.cx + 1}</s></div>`).join('')
-      : gridList.map(o => `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>r${o.cy + 1}c${o.cx + 1}</b></div>`).join('')) +
+      ? exported.map(o => {
+          const label = emojiNames.get(o.id) || o.id;
+          return `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${label}</b><s>r${o.cy + 1}c${o.cx + 1}</s></div>`;
+        }).join('')
+      : gridList.map(o => {
+          const label = o.emojiName || `r${o.cy + 1}c${o.cx + 1}`;
+          return `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${label}</b><s>${o.emojiName ? `r${o.cy + 1}c${o.cx + 1}` : o.name.replace('.png', '')}</s></div>`;
+        }).join('')) +
     `</div>`;
   const indexPath = outDir + '_index.html';
   fs.writeFileSync(indexPath, html);
