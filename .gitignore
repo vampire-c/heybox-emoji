@@ -1,0 +1,17 @@
+# 运行产物：都能用一条命令重新生成，不必进版本库
+_cache/
+emoji_cube/
+*_index.html
+cube_emoji*.png
+
+# 若想把切好的表情也纳入 Git，删掉上面 emoji_cube/ 和 *_index.html 两行
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Node
+node_modules/
