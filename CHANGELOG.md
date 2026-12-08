@@ -4,6 +4,26 @@
 
 ---
 
+## [1.4.1] - 2026-12-08
+
+### Fixed
+
+- `--name --all` 同传时 `--all` 优先，修复此前产出 0 表情空索引页的问题；索引页仍仅 `--all` 产出。
+- `val()` 忽略以 `--` 开头的值：`--out --name` 不再把 flag 当目录名、`--sprite --fresh` 不再把 flag 当 URL。
+- `manifest.json` 损坏时降级为首次运行 + warning，不再中断整个执行。
+
+### Added
+
+- `parseRules` 容错 `background-position: calc(var(--cube-length) * N)` 系数形式（unitless 标记，collect 阶段还原 px）。
+
+### Changed
+
+- 旧源图清理正则收紧为官方版本号形态 `^cube_emoji[_-]?v?\d+\.png$`，不再误删用户自放的 `cube_emoji_*.png`。
+- 格子缓存 `cellAt`：同一格只切一次，校验/网格/names 三处复用。
+- 主流程拆分为 `exportGrid` / `exportNames` / `writeManifest` / `writeIndex` 四函数，行为零变化。
+
+---
+
 ## [1.4.0] - 2026-12-08
 
 ### Changed

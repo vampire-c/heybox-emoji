@@ -202,7 +202,9 @@ function parseRules(css) {
   let m;
   while ((m = re.exec(css))) {
     const bp = m[2].match(/background-position:\s*(-?\d+)px\s+(-?\d+)px/);
+    const bc = m[2].match(/background-position:\s*calc\(var\(--cube-length\)\s*\*\s*(-?\d+)\)\s*calc\(var\(--cube-length\)\s*\*\s*(-?\d+)\)/);
     if (bp) map.set(+m[1], { x: +bp[1], y: +bp[2] });
+    else if (bc) map.set(+m[1], { x: +bc[1], y: +bc[2], unitless: true });
   }
   return { base, url: urlM && urlM[1], sizeCalc, sizePx, map };
 }
@@ -280,14 +282,93 @@ function rmrf(p) {
 /** HTML 转义（索引页插值用） */
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// ---------------- 导出与写盘 ----------------
+/** 按物理行列命名导出，返回 gridList（供索引页）；--name 不写网格 */
+function exportGrid({ wantGrid, cols, rows, cellW, cellH, outDir, cellAt, coordToName }) {
+  const gridList = [];
+  if (wantGrid) {
+    for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
+      const cell = cellAt(cx, cy);
+      if (!cell) continue;
+      const name = `cube_r${String(cy + 1).padStart(2, '0')}_c${String(cx + 1).padStart(2, '0')}.png`;
+      fs.writeFileSync(path.join(outDir, name), encodePNG(cellW, cellH, cell));
+      gridList.push({ name, cx, cy, emojiName: coordToName.get(`${cx},${cy}`) || null });
+    }
+  }
+  console.log(wantGrid
+    ? `exported ${gridList.length} cells -> ${outDir}/ (grid naming)`
+    : `grid naming skipped (--name)`);
+  return gridList;
+}
+
+/** 按中文名导出到 <outDir>/names/（仅 --name/--all） */
+function exportNames({ wantNames, emojiNames, exported, outDir, cellW, cellH, cellAt }) {
+  if (!(wantNames && emojiNames.size)) return;
+  const namesDir = path.join(outDir, 'names');
+  fs.mkdirSync(namesDir, { recursive: true });
+  // 清空旧文件
+  for (const f of fs.readdirSync(namesDir)) {
+    if (f.endsWith('.png')) fs.unlinkSync(path.join(namesDir, f));
+  }
+  const nameList = [];
+  for (const { id, cx, cy } of exported) {
+    const name = emojiNames.get(id);
+    if (!name) continue;
+    const cell = cellAt(cx, cy);
+    if (!cell) continue;
+    // 文件名非法字符处理
+    let safeName = name.replace(/[\\/:*?"<>|]/g, '_');
+    // 重名处理
+    let fileName = safeName + '.png';
+    let counter = 2;
+    while (nameList.some(n => n.fileName === fileName)) {
+      fileName = `${safeName}_${counter}.png`;
+      counter++;
+    }
+    fs.writeFileSync(path.join(namesDir, fileName), encodePNG(cellW, cellH, cell));
+    nameList.push({ name, fileName, cx, cy });
+  }
+  console.log(`exported ${nameList.length} named icons -> ${namesDir}/`);
+}
+
+/** 写 manifest.json 台账 */
+function writeManifest({ manifestPath, version, spriteUrl, cols, rows, cellW, cellH, gridUnit, exported }) {
+  fs.writeFileSync(manifestPath, JSON.stringify({
+    version, spriteUrl, cols, rows, cellW, cellH, unit: gridUnit,
+    ids: exported.map(e => e.id),
+    map: Object.fromEntries(exported.map(e => [e.id, [e.cx, e.cy]])),
+    updatedAt: new Date().toISOString()
+  }, null, 1));
+}
+
+/** 索引页：仅 --all 生成；优先显示表情名称，无名称时 fallback 到行列号 */
+function writeIndex({ outDir, version, spriteUrl, cols, rows, cellW, cellH, gridList }) {
+  const html = `<!doctype html><meta charset="utf-8"><title>${esc(version)} 方块表情</title>
+<style>body{font:13px/1.4 system-ui;margin:16px}
+.g{display:flex;flex-wrap:wrap;gap:6px}
+.i{width:86px;text-align:center;border:1px solid #eee;border-radius:6px;padding:4px}
+.i img{width:40px;height:40px;image-rendering:pixelated}
+.i b{display:block;font-size:12px;color:#333;word-break:break-all}
+.i s{display:block;font-size:11px;color:#999;text-decoration:none}</style>
+<h3>${esc(version)}（${rows}行x${cols}列，${gridList.length} 个，每格 ${cellW}×${cellH}）<br><small>${esc(spriteUrl)}</small></h3><div class="g">` +
+    gridList.map(o => {
+      const label = o.emojiName || `r${o.cy + 1}c${o.cx + 1}`;
+      return `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${esc(label)}</b><s>${o.emojiName ? `r${o.cy + 1}c${o.cx + 1}` : o.name.replace('.png', '')}</s></div>`;
+    }).join('') +
+    `</div>`;
+  const indexPath = outDir + '_index.html';
+  fs.writeFileSync(indexPath, html);
+  console.log('index:', indexPath);
+}
+
 // ---------------- 主流程 ----------------
 (async () => {
   const argv = process.argv.slice(2);
   const flag = n => argv.includes('--' + n);
-  const val = n => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : null; };
+  const val = n => { const i = argv.indexOf('--' + n); const v = i >= 0 ? argv[i + 1] : null; return v && !v.startsWith('--') ? v : null; };
   const fresh = flag('fresh');
-  const nameMode = flag('name');
   const allMode = flag('all');
+  const nameMode = flag('name') && !allMode; // 同传时 --all 优先，保证索引页非空
   const wantNames = nameMode || allMode;
   const wantGrid = !nameMode;
   const wantIndex = allMode;
@@ -338,7 +419,11 @@ EXAMPLES
 
   // --sprite 模式没给 CSS 时，复用上次 manifest 里记录的坐标
   const manifestPath = path.join(outDir, 'manifest.json');
-  const prevManifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : null;
+  let prevManifest = null;
+  if (fs.existsSync(manifestPath)) {
+    try { prevManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); }
+    catch (e) { console.log(`warning: manifest.json unreadable (${e.message}), treated as first run`); }
+  }
 
   if (!spriteUrl) {
     const r = await collect({ fresh, extra: val('css') ? [val('css')] : [] });
@@ -351,6 +436,7 @@ EXAMPLES
     // 转换后编号规则成立：行 = ⌊N/10⌋、列 = N%10（194 → r19_c04，62 → r06_c02）
     const u = r.unit || 20;
     for (const pos of mapping.values()) {
+      if (pos.unitless) { pos.x *= u; pos.y *= u; } // calc 系数形式先还原成 px
       pos.x = (cols - Math.round(pos.x / u)) * u;
       pos.y = (rows - Math.round(pos.y / u)) * u;
     }
@@ -372,12 +458,12 @@ EXAMPLES
   const reuseLocal = !fresh && fs.existsSync(imgFile);
   const buf = reuseLocal ? fs.readFileSync(imgFile) : await getBinary(spriteUrl);
   for (const f of fs.readdirSync('.')) {
-    if (f !== imgFile && /^cube_emoji.*\.png$/i.test(f)) fs.unlinkSync(f);
+    if (f !== imgFile && /^cube_emoji[_-]?v?\d+\.png$/i.test(f)) fs.unlinkSync(f);
   }
   // _cache/ 不再存源图，早期遗留的副本一并清掉，避免同一张图存两处
   if (fs.existsSync(CACHE)) {
     for (const f of fs.readdirSync(CACHE)) {
-      if (/^cube_emoji.*\.png$/i.test(f)) fs.unlinkSync(path.join(CACHE, f));
+      if (/^cube_emoji[_-]?v?\d+\.png$/i.test(f)) fs.unlinkSync(path.join(CACHE, f));
     }
   }
   if (!reuseLocal) fs.writeFileSync(imgFile, buf);
@@ -389,6 +475,14 @@ EXAMPLES
   const cellH = Math.round(img.height / rows);
   // CSS 里 background-position 的单位（通常是 20px），没有则按“图片是 3 倍图”兜底
   const gridUnit = gridUnitCss || Math.round(cellW / 3);
+
+  // 格子缓存：同一格只切一次，校验/网格/names 三处复用
+  const cellCache = new Map();
+  const cellAt = (cx, cy) => {
+    const k = cx + ',' + cy;
+    if (!cellCache.has(k)) cellCache.set(k, cut(img, cellW, cellH, cx, cy));
+    return cellCache.get(k);
+  };
 
   // 编号 -> 格子（CSS 里的 px 系数 / 逻辑格大小，取整）
   fs.mkdirSync(outDir, { recursive: true });
@@ -418,7 +512,7 @@ EXAMPLES
     const { x, y } = mapping.get(id);
     const cx = Math.round(x / gridUnit), cy = Math.round(y / gridUnit);
     if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue;
-    const cell = cut(img, cellW, cellH, cx, cy);
+    const cell = cellAt(cx, cy);
     if (!cell) continue;
     exported.push({ id, cx, cy });
   }
@@ -430,49 +524,11 @@ EXAMPLES
     if (n) coordToName.set(`${e.cx},${e.cy}`, n);
   }
 
-  // 按雪碧图物理行列命名（cy=0 → r01，cy=18 → r19，不做反转）；--name 不写网格
-  const gridList = [];
-  if (wantGrid) {
-    for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
-      const cell = cut(img, cellW, cellH, cx, cy);
-      if (!cell) continue;
-      const name = `cube_r${String(cy + 1).padStart(2, '0')}_c${String(cx + 1).padStart(2, '0')}.png`;
-      fs.writeFileSync(path.join(outDir, name), encodePNG(cellW, cellH, cell));
-      gridList.push({ name, cx, cy, emojiName: coordToName.get(`${cx},${cy}`) || null });
-    }
-  }
-  console.log(wantGrid
-    ? `exported ${gridList.length} cells -> ${outDir}/ (grid naming)`
-    : `grid naming skipped (--name)`);
+  // 按雪碧图物理行列命名（cy=0 → r01，cy=18 → r19，不做反转）
+  const gridList = exportGrid({ wantGrid, cols, rows, cellW, cellH, outDir, cellAt, coordToName });
 
-  // 按名称导出到 <outDir>/names/（仅 --name/--all）
-  let nameList = [];
-  if (wantNames && emojiNames.size) {
-    const namesDir = path.join(outDir, 'names');
-    fs.mkdirSync(namesDir, { recursive: true });
-    // 清空旧文件
-    for (const f of fs.readdirSync(namesDir)) {
-      if (f.endsWith('.png')) fs.unlinkSync(path.join(namesDir, f));
-    }
-    for (const { id, cx, cy } of exported) {
-      const name = emojiNames.get(id);
-      if (!name) continue;
-      const cell = cut(img, cellW, cellH, cx, cy);
-      if (!cell) continue;
-      // 文件名非法字符处理
-      let safeName = name.replace(/[\\/:*?"<>|]/g, '_');
-      // 重名处理
-      let fileName = safeName + '.png';
-      let counter = 2;
-      while (nameList.some(n => n.fileName === fileName)) {
-        fileName = `${safeName}_${counter}.png`;
-        counter++;
-      }
-      fs.writeFileSync(path.join(namesDir, fileName), encodePNG(cellW, cellH, cell));
-      nameList.push({ name, fileName, cx, cy });
-    }
-    console.log(`exported ${nameList.length} named icons -> ${namesDir}/`);
-  }
+  // 按名称导出到 <outDir>/names/
+  exportNames({ wantNames, emojiNames, exported, outDir, cellW, cellH, cellAt });
 
   // 与上次对比，输出增量
   if (prevManifest) {
@@ -482,30 +538,8 @@ EXAMPLES
     const removed = [...before].filter(i => !now.has(i));
     console.log(`diff vs ${prevManifest.version}: +${added.length} [${added.join(',')}] -${removed.length} [${removed.join(',')}]`);
   }
-  fs.writeFileSync(manifestPath, JSON.stringify({
-    version, spriteUrl, cols, rows, cellW, cellH, unit: gridUnit,
-    ids: exported.map(e => e.id),
-    map: Object.fromEntries(exported.map(e => [e.id, [e.cx, e.cy]])),
-    updatedAt: new Date().toISOString()
-  }, null, 1));
+  writeManifest({ manifestPath, version, spriteUrl, cols, rows, cellW, cellH, gridUnit, exported });
 
-  // 索引页：仅 --all 生成；优先显示表情名称，无名称时 fallback 到行列号
-  if (wantIndex) {
-    const html = `<!doctype html><meta charset="utf-8"><title>${esc(version)} 方块表情</title>
-<style>body{font:13px/1.4 system-ui;margin:16px}
-.g{display:flex;flex-wrap:wrap;gap:6px}
-.i{width:86px;text-align:center;border:1px solid #eee;border-radius:6px;padding:4px}
-.i img{width:40px;height:40px;image-rendering:pixelated}
-.i b{display:block;font-size:12px;color:#333;word-break:break-all}
-.i s{display:block;font-size:11px;color:#999;text-decoration:none}</style>
-<h3>${esc(version)}（${rows}行x${cols}列，${gridList.length} 个，每格 ${cellW}×${cellH}）<br><small>${esc(spriteUrl)}</small></h3><div class="g">` +
-      gridList.map(o => {
-        const label = o.emojiName || `r${o.cy + 1}c${o.cx + 1}`;
-        return `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${esc(label)}</b><s>${o.emojiName ? `r${o.cy + 1}c${o.cx + 1}` : o.name.replace('.png', '')}</s></div>`;
-      }).join('') +
-      `</div>`;
-    const indexPath = outDir + '_index.html';
-    fs.writeFileSync(indexPath, html);
-    console.log('index:', indexPath);
-  }
+  // 索引页：仅 --all 生成
+  if (wantIndex) writeIndex({ outDir, version, spriteUrl, cols, rows, cellW, cellH, gridList });
 })().catch(e => { console.error('ERROR:', e.message); process.exit(1); });
