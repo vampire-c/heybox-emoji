@@ -235,7 +235,12 @@ async function collectEmojiNames({ fresh }) {
   if (!m) return new Map();
   const jsUrl = m[1].startsWith('//') ? 'https:' + m[1] : m[1];
   const js = await getText(jsUrl, { fresh, cacheName: 'main.js' });
-  const items = js.matchAll(/\{name:"([^"]+)",id:"(\d+)",unicode:"[^"]+"\}/g);
+  // 只提取 type:"cube" 对应的数组，避免 heygirl 等同编号套系覆盖
+  const typeM = js.match(/type:"cube",list:(\w+)/);
+  if (!typeM) return new Map();
+  const arrM = js.match(new RegExp(typeM[1] + '=\\[([\\s\\S]*?)\\];'));
+  if (!arrM) return new Map();
+  const items = arrM[1].matchAll(/\{name:"([^"]+)",id:"(\d+)",unicode:"[^"]+"\}/g);
   const map = new Map();
   for (const item of items) {
     map.set(+item[2], item[1]);
@@ -376,15 +381,16 @@ EXAMPLES
     exported.push({ id, name, cx, cy });
   }
 
-  // 默认：全量按“行 r / 列 c”命名导出（不依赖 CSS 编号）
+  // 默认：全量按“行 r / 列 c”命名导出，行号按官网面板顺序（雪碧图倒序存储，需反转）
   const gridList = [];
   if (!idMode) {
     for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
       const cell = cut(img, cellW, cellH, cx, cy);
       if (!cell) continue;
-      const name = `cube_r${String(cy + 1).padStart(2, '0')}_c${String(cx + 1).padStart(2, '0')}.png`;
+      const panelRow = rows + 1 - cy; // 面板行号（1-based）：雪碧图 cy=1 → 面板第19行，cy=18 → 面板第2行
+      const name = `cube_r${String(panelRow).padStart(2, '0')}_c${String(cx + 1).padStart(2, '0')}.png`;
       fs.writeFileSync(path.join(outDir, name), encodePNG(cellW, cellH, cell));
-      gridList.push({ name, cx, cy });
+      gridList.push({ name, cx, cy: panelRow - 1 }); // 存面板坐标（0-based）供索引页用
     }
   }
   console.log(idMode
@@ -445,7 +451,7 @@ EXAMPLES
 .i s{display:block;font-size:11px;color:#999;text-decoration:none}</style>
 <h3>${version}（${cols}列×${rows}行，${idMode ? exported.length : gridList.length} 个，每格 ${cellW}×${cellH}）<br><small>${spriteUrl}</small></h3><div class="g">` +
     (idMode
-      ? exported.map(o => `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${o.id}</b><s>r${o.cy + 1}c${o.cx + 1}</s></div>`).join('')
+      ? exported.map(o => `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>${o.id}</b><s>r${rows + 1 - o.cy}c${o.cx + 1}</s></div>`).join('')
       : gridList.map(o => `<div class="i"><img src="${path.basename(outDir)}/${o.name}" alt=""><b>r${o.cy + 1}c${o.cx + 1}</b></div>`).join('')) +
     `</div>`;
   const indexPath = outDir + '_index.html';
