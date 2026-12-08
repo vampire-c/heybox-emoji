@@ -229,6 +229,20 @@ async function collect({ fresh, extra = [] }) {
   return merged;
 }
 
+async function collectEmojiNames({ fresh }) {
+  const html = await getText(SITE, { fresh, cacheName: 'site.html' });
+  const m = html.match(/<script[^>]+src="([^"]+index-[^"]+\.js)"[^>]*>/);
+  if (!m) return new Map();
+  const jsUrl = m[1].startsWith('//') ? 'https:' + m[1] : m[1];
+  const js = await getText(jsUrl, { fresh, cacheName: 'main.js' });
+  const items = js.matchAll(/\{name:"([^"]+)",id:"(\d+)",unicode:"[^"]+"\}/g);
+  const map = new Map();
+  for (const item of items) {
+    map.set(+item[2], item[1]);
+  }
+  return map;
+}
+
 // ---------------- 切割 ----------------
 function cut(img, cellW, cellH, cx, cy) {
   const out = Buffer.alloc(cellW * cellH * 4);
@@ -298,6 +312,10 @@ EXAMPLES
     gridUnitCss = prevManifest.unit || 20;
     console.log(`sprite(manual): ${spriteUrl}, reused ${mapping.size} rules from last manifest`);
   }
+
+  // 收集表情名称映射（编号 → 中文名）
+  const emojiNames = await collectEmojiNames({ fresh });
+  if (emojiNames.size) console.log(`emoji names: ${emojiNames.size}`);
 
   const version = detectVersion(spriteUrl);
   const imgFile = path.basename(stripQuery(spriteUrl));
@@ -372,6 +390,35 @@ EXAMPLES
   console.log(idMode
     ? `exported ${exported.length} icons -> ${outDir}/ (skipped ${bad.length}: ${bad.join(',') || '-'})`
     : `exported ${gridList.length} cells -> ${outDir}/ (grid naming)`);
+
+  // 按名称导出到 <outDir>/names/
+  if (emojiNames.size) {
+    const namesDir = path.join(outDir, 'names');
+    fs.mkdirSync(namesDir, { recursive: true });
+    // 清空旧文件
+    for (const f of fs.readdirSync(namesDir)) {
+      if (f.endsWith('.png')) fs.unlinkSync(path.join(namesDir, f));
+    }
+    const nameList = [];
+    for (const { id, cx, cy } of exported) {
+      const name = emojiNames.get(id);
+      if (!name) continue;
+      const cell = cut(img, cellW, cellH, cx, cy);
+      if (!cell) continue;
+      // 文件名非法字符处理
+      let safeName = name.replace(/[\\/:*?"<>|]/g, '_');
+      // 重名处理
+      let fileName = safeName + '.png';
+      let counter = 2;
+      while (nameList.some(n => n.fileName === fileName)) {
+        fileName = `${safeName}_${counter}.png`;
+        counter++;
+      }
+      fs.writeFileSync(path.join(namesDir, fileName), encodePNG(cellW, cellH, cell));
+      nameList.push({ name, fileName, cx, cy });
+    }
+    console.log(`exported ${nameList.length} named icons -> ${namesDir}/`);
+  }
 
   // 与上次对比，输出增量
   if (prevManifest) {

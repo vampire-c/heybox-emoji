@@ -51,10 +51,11 @@ heybox-emoji.js            主脚本（抓取 + 解析 + 切图 + 索引 + 增�
 cube_emoji_v37.png         源图（唯一一份，换版本时旧图自动删除）
 emoji_cube/
   cube_r01_c01.png ...     按“第几行第几列”命名（当前 112 个）
+  names/                   按表情名称命名（如 流口水.png，当前 86 个）
   manifest.json            版本、雪碧图地址、网格、官方编号→坐标对照表
   _v36/                    上一版归档（版本号变化时自动生成，可随时删除）
 emoji_cube_index.html      表情预览页，浏览器直接打开
-_cache/                    下载缓存（首页 HTML、各 CSS），自动生成，可随时删除
+_cache/                    下载缓存（首页 HTML、各 CSS、主 JS），自动生成，可随时删除
 ```
 
 源图只在根目录存一份（`cube_emoji_v37.png`），存在就直接复用、不联网；加 `--fresh` 或换版本时才会重新下载，旧版本源图自动删除。切好的旧图不受影响，仍在 `emoji_cube/_v<旧版本>/` 里。
@@ -84,8 +85,10 @@ node heybox-emoji.js
 found 1 css files in page
 sprite: https://imgheybox.max-c.com/heybox_web/emoji/cube/cube_emoji_v37.png
 css rules: 114, grid: 6x19, unit: 20
-image: cube_emoji_v37.png 360x1140
+emoji names: 112
+image: cube_emoji_v37.png 360x1140, version: v37 (local)
 exported 112 cells -> emoji_cube/ (grid naming)
+exported 86 named icons -> emoji_cube/names/
 diff vs v37: +0 [] -0 []
 index: emoji_cube_index.html
 ```
@@ -103,6 +106,17 @@ index: emoji_cube_index.html
 | `--sprite <URL>` | 只换雪碧图，编号坐标沿用上次 `manifest.json` |
 | `--out <目录>` | 自定义输出目录（默认 `emoji_cube`） |
 | `--help` | 打印参数说明 |
+
+### 表情名称
+
+脚本会自动从主 JS 里提取表情名称映射（编号 → 中文名），额外导出到 `emoji_cube/names/` 目录，文件名就是表情名称（如 `流口水.png`、`害羞.png`）。
+
+- 自动提取：从官网主 JS 里解析 `{name:"流口水",id:"194",unicode:"e02f"}` 这类数据
+- 文件名处理：Windows 非法字符（`\ / : * ? " < > |`）替换为 `_`
+- 重名处理：加后缀 `_2`、`_3` 等
+- 每次运行前清空 `names/` 目录，避免旧名称残留
+
+当前 88 个有效编号中，86 个有名称（2 个透明格 r19c5/r19c6 没出图）。
 
 ### 用 Git 管理
 
