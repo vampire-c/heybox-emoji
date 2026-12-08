@@ -264,6 +264,17 @@ function cut(img, cellW, cellH, cx, cy) {
   return has ? out : null;
 }
 
+// ---------------- 清理 ----------------
+/** 递归删除文件或目录（兼容 Node 12，不用 fs.rmSync） */
+function rmrf(p) {
+  if (!fs.existsSync(p)) return false;
+  if (fs.statSync(p).isDirectory()) {
+    for (const f of fs.readdirSync(p)) rmrf(path.join(p, f));
+    fs.rmdirSync(p);
+  } else fs.unlinkSync(p);
+  return true;
+}
+
 // ---------------- 主流程 ----------------
 (async () => {
   const argv = process.argv.slice(2);
@@ -282,6 +293,7 @@ USAGE
 OPTIONS
   (none)          fetch page css -> newest sprite, export by row/col (cube_r01_c01.png), 112 cells
   --names-only    export Chinese names only (names/); no grid files, no index page
+  --clean         remove _cache/, output dir and index page (keep source sprite); no fetch
   --fresh         ignore _cache/ and download everything again
   --css <url>     also parse this css file (use when the page link is missing)
   --sprite <url>  skip css, use this sprite url; id map reused from manifest.json
@@ -292,6 +304,14 @@ EXAMPLES
   node heybox-emoji.js
   node heybox-emoji.js --fresh
   node heybox-emoji.js --names-only`);
+    return;
+  }
+
+  // --clean：纯清理，不抓取；删缓存、表情产物、索引页，源图保留
+  if (flag('clean')) {
+    const targets = [CACHE, outDir, outDir + '_index.html'];
+    const done = targets.filter(rmrf);
+    console.log(done.length ? `clean: removed ${done.join(', ')}` : 'clean: nothing to remove');
     return;
   }
 
